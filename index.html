@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Monitor de RAM da VPS</title>
+<meta name="description" content="Uso de memória do servidor, por contêiner e por processo.">
+<link rel="icon" href="/icon.svg">
+<style>
+:root { --bg:#0f1115; --card:#171a21; --borda:#262b36; --texto:#e6e8ec; --mudo:#8b93a3; --pri:#2dd4bf; --amb:#f59e0b; --verm:#ef4444; --azul:#60a5fa; }
+@media (prefers-color-scheme: light) { :root { --bg:#f6f7f9; --card:#fff; --borda:#e3e6eb; --texto:#14171c; --mudo:#5d6675; } }
+* { box-sizing:border-box } body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--texto) }
+header { display:flex; flex-wrap:wrap; gap:12px; align-items:baseline; justify-content:space-between; padding:20px 24px 8px }
+h1 { font-size:20px; margin:0 } h2 { font-size:15px; margin:0 0 10px } .mudo { color:var(--mudo) } main { padding:8px 24px 40px; display:grid; gap:16px }
+.cartao { background:var(--card); border:1px solid var(--borda); border-radius:8px; padding:16px; min-width:0 }
+.numeros { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px }
+.num b { display:block; font-size:22px; font-variant-numeric:tabular-nums } .num span { font-size:12px; color:var(--mudo) }
+.barra { height:10px; border-radius:5px; background:var(--borda); overflow:hidden; display:flex; margin-top:12px }
+.barra i { display:block; height:100% }
+svg { width:100%; height:220px; display:block } .grade { display:grid; gap:16px; grid-template-columns:minmax(0,1fr) }
+@media (min-width:1100px) { .grade { grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) } }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums } th,td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--borda); white-space:nowrap }
+th { font-size:12px; color:var(--mudo); font-weight:500; cursor:pointer; user-select:none } td.cmd { white-space:normal; overflow-wrap:anywhere; max-width:520px; color:var(--mudo); font-size:12px }
+.rolar { overflow-x:auto } .mini { height:6px; background:var(--borda); border-radius:3px; min-width:60px } .mini i { display:block; height:100%; background:var(--pri); border-radius:3px }
+input,select,button { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--borda); border-radius:6px; padding:6px 10px }
+.ferr { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px } .ferr input { flex:1; min-width:180px }
+.ev { display:flex; gap:10px; padding:6px 0; border-bottom:1px solid var(--borda) } .ev:last-child { border:0 }
+.selo { font-size:11px; padding:1px 6px; border-radius:4px; background:var(--borda) } .oom { background:#7f1d1d; color:#fecaca } .pouca { background:#78350f; color:#fde68a }
+.leg { display:flex; flex-wrap:wrap; gap:12px; font-size:12px; color:var(--mudo); margin-top:6px } .leg i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:-1px }
+@media (prefers-reduced-motion: reduce) { * { transition:none!important } }
+.pe { padding:20px 24px 32px; border-top:1px solid var(--borda); color:var(--mudo); font-size:13px } .pe nav { display:flex; flex-wrap:wrap; gap:6px 20px } .pe a { color:inherit; text-decoration:none; padding:4px 0 } .pe a:hover { text-decoration:underline }
+</style>
+</head>
+<body>
+<header><div><h1>Memória da VPS</h1><span class="mudo" id="sub">carregando…</span></div>
+<label class="mudo">Período <select id="horas"><option value="0.5">30 min</option><option value="1">1 h</option><option value="6">6 h</option><option value="24" selected>24 h</option></select></label></header>
+<main>
+<section class="cartao"><div class="numeros" id="numeros"></div><div class="barra" id="barra"></div>
+<div class="leg"><span><i style="background:var(--pri)"></i>Programas</span><span><i style="background:var(--azul)"></i>Cache (liberável)</span><span><i style="background:var(--borda)"></i>Livre</span></div></section>
+<section class="cartao"><h2>Uso ao longo do tempo</h2><svg id="grafico" role="img" aria-label="Gráfico da memória usada"></svg>
+<div class="leg"><span><i style="background:var(--pri)"></i>Em uso</span><span><i style="background:var(--azul)"></i>Cache</span><span><i style="background:var(--amb)"></i>Swap</span></div></section>
+<div class="grade">
+<section class="cartao rolar"><h2>Contêineres e serviços</h2><table><thead><tr><th>Serviço</th><th>Em uso</th><th></th><th>Pico</th><th>Limite</th><th>Swap</th><th>Proc.</th><th>OOM</th></tr></thead><tbody id="conts"></tbody></table></section>
+<section class="cartao"><h2>Eventos</h2><div id="eventos" class="mudo">Nenhum evento ainda.</div><h2 style="margin-top:16px">Maiores na janela</h2><svg id="pilha" style="height:180px" role="img" aria-label="Os 6 serviços que mais usam memória"></svg><div class="leg" id="legpilha"></div></section>
+</div>
+<section class="cartao"><h2>Processos</h2>
+<div class="ferr"><input id="busca" type="search" placeholder="Procurar por nome, comando ou contêiner" autocomplete="off"><select id="filtroC"><option value="">Todos os contêineres</option></select><select id="limite"><option>50</option><option>100</option><option value="9999">Todos</option></select></div>
+<div class="rolar"><table><thead><tr><th data-c="pid">PID</th><th data-c="nome">Nome</th><th data-c="conteiner">Contêiner</th><th data-c="rss">RSS ▼</th><th data-c="anon">Anônima</th><th data-c="arquivo">Arquivos</th><th data-c="swap">Swap</th><th data-c="threads">Threads</th><th>Comando</th></tr></thead><tbody id="procs"></tbody></table></div></section>
+</main>
+<footer class="pe"><nav aria-label="Documentos"><a href="/legal/termos">Termos de uso</a><a href="/legal/privacidade">Privacidade</a><a href="/legal/cookies">Cookies</a><a href="/legal/lgpd">LGPD</a><a href="/legal/licenca">Licença de uso</a><a href="/legal/dados">Tratamento de dados</a><a href="/legal/retencao">Retenção e descarte</a><a href="/legal/sla">SLA</a><a href="/legal/seguranca-informacao">Segurança da informação</a></nav></footer>
+
+<script>
+const $ = (s) => document.querySelector(s)
+const MB = (b) => b == null ? '—' : b >= 2**30 ? (b / 2**30).toFixed(2) + ' GB' : Math.round(b / 2**20) + ' MB'
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const CORES = ['#2dd4bf', '#60a5fa', '#f59e0b', '#a78bfa', '#f472b6', '#94a3b8']
+let agora = null, ordem = 'rss', desc = true
+function tempo(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d} d ${h} h` : `${h} h ${Math.floor(s % 3600 / 60)} min` }
+function numeros(a) {
+  const m = a.mem, pct = (x) => (100 * x / m.total).toFixed(1)
+  $('#sub').textContent = `${a.nucleos} núcleos · carga ${a.carga.join(' / ')} · ligada há ${tempo(a.ligado_ha)} · atualizado ${new Date(a.t * 1000).toLocaleTimeString('pt-BR')}`
+  $('#numeros').innerHTML = [['Em uso', MB(m.usado), pct(m.usado) + '% de ' + MB(m.total)], ['Disponível', MB(m.disponivel), 'o que ainda pode ser usado'],
+    ['Cache', MB(m.cache), 'o sistema libera quando precisar'], ['Swap', MB(m.swap_usado), 'de ' + MB(m.swap_total)], ['Kernel', MB(m.kernel), 'slab, pilhas, tabelas'],
+    ['Processos', a.procs.length, a.oom ? `${a.oom} morto(s) por falta de memória desde o boot` : 'nenhum morto por falta de memória']]
+    .map(([r, v, d]) => `<div class="num"><span>${r}</span><b>${v}</b><span>${d}</span></div>`).join('')
+  const prog = m.usado, cache = Math.min(m.cache, m.total - prog)
+  $('#barra').innerHTML = `<i style="width:${pct(prog)}%;background:${m.disponivel < m.total * .1 ? 'var(--verm)' : 'var(--pri)'}"></i><i style="width:${(100 * cache / m.total).toFixed(1)}%;background:var(--azul)"></i>`
+}
+function conts(a) {
+  const max = Math.max(...a.conts.map((c) => c.uso), 1)
+  $('#conts').innerHTML = a.conts.filter((c) => c.uso > 0 || c.processos).map((c) => `<tr><td>${esc(c.nome)}</td><td>${MB(c.uso)}</td><td><div class="mini"><i style="width:${(100 * c.uso / max).toFixed(1)}%"></i></div></td><td>${MB(c.pico)}</td><td>${c.limite ? MB(c.limite) : 'sem'}</td><td>${MB(c.swap)}</td><td>${c.processos}</td><td>${c.oom ? `<span class="selo oom">${c.oom}</span>` : '0'}</td></tr>`).join('')
+  const sel = $('#filtroC'), atual = sel.value
+  sel.innerHTML = '<option value="">Todos os contêineres</option>' + a.conts.map((c) => `<option ${c.nome === atual ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')
+}
+function procs() {
+  if (!agora) return
+  const t = $('#busca').value.toLowerCase(), c = $('#filtroC').value
+  let l = agora.procs.filter((p) => (!c || p.conteiner === c) && (!t || `${p.nome} ${p.cmd} ${p.conteiner} ${p.pid}`.toLowerCase().includes(t)))
+  l.sort((x, y) => { const a = x[ordem], b = y[ordem]; return (typeof a === 'string' ? a.localeCompare(b) : a - b) * (desc ? -1 : 1) })
+  $('#procs').innerHTML = l.slice(0, +$('#limite').value).map((p) => `<tr><td>${p.pid}</td><td>${esc(p.nome)}</td><td>${esc(p.conteiner)}</td><td><b>${MB(p.rss)}</b></td><td>${MB(p.anon)}</td><td>${MB(p.arquivo)}</td><td>${MB(p.swap)}</td><td>${p.threads}</td><td class="cmd">${esc(p.cmd)}</td></tr>`).join('')
+}
+function linha(pts, campo, W, H, max) { return pts.map((p, i) => `${(i / Math.max(pts.length - 1, 1) * W).toFixed(1)},${(H - p[campo] / max * H).toFixed(1)}`).join(' ') }
+async function historico() {
+  const h = await (await fetch('/api/historico?horas=' + $('#horas').value)).json(), pts = h.pontos
+  if (!pts.length || !agora) return
+  const svg = $('#grafico'), W = svg.clientWidth || 800, H = 200, tot = agora.mem.total
+  const eixo = [0, .25, .5, .75, 1].map((f) => `<line x1="0" x2="${W}" y1="${H - f * H}" y2="${H - f * H}" stroke="var(--borda)"/><text x="4" y="${H - f * H - 3}" fill="var(--mudo)" font-size="10">${MB(tot * f)}</text>`).join('')
+  const ini = new Date(pts[0].t * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+  svg.setAttribute('viewBox', `0 0 ${W} ${H + 16}`)
+  svg.innerHTML = eixo + `<polyline fill="none" stroke="var(--azul)" stroke-width="1.5" points="${pts.map((p, i) => `${(i / Math.max(pts.length - 1, 1) * W).toFixed(1)},${(H - (p.usado + p.cache) / tot * H).toFixed(1)}`).join(' ')}"/>`
+    + `<polyline fill="none" stroke="var(--pri)" stroke-width="2" points="${linha(pts, 'usado', W, H, tot)}"/><polyline fill="none" stroke="var(--amb)" stroke-width="1.5" points="${linha(pts, 'swap', W, H, tot)}"/>`
+    + `<text x="0" y="${H + 13}" fill="var(--mudo)" font-size="10">${ini}</text><text x="${W}" y="${H + 13}" text-anchor="end" fill="var(--mudo)" font-size="10">agora</text>`
+  const ultimos = pts[pts.length - 1].conts, top = Object.entries(ultimos).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n]) => n)
+  const p2 = $('#pilha'), W2 = p2.clientWidth || 400, H2 = 160, max2 = Math.max(...pts.flatMap((p) => top.map((n) => p.conts[n] || 0)), 1)
+  p2.setAttribute('viewBox', `0 0 ${W2} ${H2}`)
+  p2.innerHTML = top.map((n, k) => `<polyline fill="none" stroke="${CORES[k]}" stroke-width="1.6" points="${pts.map((p, i) => `${(i / Math.max(pts.length - 1, 1) * W2).toFixed(1)},${(H2 - (p.conts[n] || 0) / max2 * (H2 - 6)).toFixed(1)}`).join(' ')}"/>`).join('')
+  $('#legpilha').innerHTML = top.map((n, k) => `<span><i style="background:${CORES[k]}"></i>${esc(n)} ${MB(ultimos[n])}</span>`).join('')
+  $('#eventos').innerHTML = h.eventos.length ? h.eventos.slice().reverse().slice(0, 15).map((e) => `<div class="ev"><span class="selo ${e.tipo}">${new Date(e.t * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span><span>${esc(e.texto)}</span></div>`).join('') : 'Nenhum evento (picos, falta de memória, saltos) nas últimas 24 h.'
+}
+async function atualizar() {
+  try { agora = await (await fetch('/api/agora')).json(); if (!agora.mem) return; numeros(agora); conts(agora); procs() } catch { $('#sub').textContent = 'sem resposta do monitor' }
+}
+document.querySelectorAll('th[data-c]').forEach((th) => th.onclick = () => { const c = th.dataset.c; desc = ordem === c ? !desc : true; ordem = c
+  document.querySelectorAll('th[data-c]').forEach((x) => x.textContent = x.textContent.replace(/ [▲▼]$/, '')); th.textContent += desc ? ' ▼' : ' ▲'; procs() })
+;['#busca', '#filtroC', '#limite'].forEach((s) => $(s).addEventListener('input', procs)); $('#horas').onchange = historico
+atualizar().then(historico); setInterval(() => { if (!document.hidden) atualizar() }, 5000); setInterval(() => { if (!document.hidden) historico() }, 30000)
+</script>
+</body>
+</html>
